@@ -2,8 +2,6 @@
 
 [![Download FolderManage.exe](https://img.shields.io/badge/Download-FolderManage.exe-2ea44f?style=flat-square&logo=windows&logoColor=white)](https://github.com/royyyyy5/FolderManage/releases/download/v1.0.0/FolderManage.exe)
 
-![FolderManage main window](assets/main-window-en.png)
-
 A tiny Windows tool for people who always have too many File Explorer windows open.
 
 I made it for one very specific annoyance: when I'm sorting out documents or migrating a project, I usually end up with a dozen File Explorer windows open. Windows 10 and Windows 11 tuck them all under a single Explorer icon on the taskbar, so finding the one folder I actually need turns into a game of hide-and-seek. FolderManage puts every open Explorer window into one list — name and full path included — so I can find, jump to, copy the path of, or close the right folder right away.
@@ -48,6 +46,10 @@ Remember=1   ; 1 = remember close choice
 Choice=1     ; 1 = minimize to tray, 2 = exit
 ```
 
+## Screenshot
+
+<img src="assets/main-window-en.png" alt="FolderManage main window" width="640">
+
 ## Build
 
 You need MinGW-w64 with g++ (C++17) and windres. Run in the project folder:
@@ -80,8 +82,6 @@ The exe isn't code-signed, so Windows SmartScreen or antivirus software like 360
 # FolderManage（中文）
 
 [![下载 FolderManage.exe](https://img.shields.io/badge/Download-FolderManage.exe-2ea44f?style=flat-square&logo=windows&logoColor=white)](https://github.com/royyyyy5/FolderManage/releases/download/v1.0.0/FolderManage.exe)
-
-![FolderManage 主窗口](assets/main-window-zh.png)
 
 一个给“文件夹永远开一堆”的人用的小工具。
 
@@ -126,6 +126,10 @@ Language=zh  ; zh 或 en，留空表示跟随 Windows 显示语言
 Remember=1   ; 1 = 记住关闭选择
 Choice=1     ; 1 = 最小化到系统托盘，2 = 退出程序
 ```
+
+## 演示图
+
+<img src="assets/main-window-zh.png" alt="FolderManage 主窗口" width="640">
 
 ## 编译
 
