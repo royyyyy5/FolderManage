@@ -48,7 +48,7 @@ Choice=1     ; 1 = minimize to tray, 2 = exit
 
 ## Screenshot
 
-<img src="assets/main-window-en.png" alt="FolderManage main window" width="640">
+<img src="https://github.com/user-attachments/assets/cf214631-ed60-4aa1-af33-2293a756672c" alt="FolderManage main window" width="640">
 
 ## Build
 
@@ -129,7 +129,7 @@ Choice=1     ; 1 = 最小化到系统托盘，2 = 退出程序
 
 ## 演示图
 
-<img src="assets/main-window-zh.png" alt="FolderManage 主窗口" width="640">
+<img src="https://github.com/user-attachments/assets/855c8d43-645c-490c-8374-292e3205e9d3" alt="FolderManage 主窗口" width="640">
 
 ## 编译
 
