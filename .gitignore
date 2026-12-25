@@ -1,0 +1,25 @@
+# Build outputs
+*.exe
+*.res
+*.o
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+
+# Runtime config
+FolderManage.ini
+
+# Local build temp
+_b/
+build/
+.vs/
+*.user
+*.suo
+
+# Windows junk / editor backup
+Thumbs.db
+desktop.ini
+*.bak
+*.tmp
