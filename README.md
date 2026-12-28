@@ -1,6 +1,6 @@
 # FolderManage
 
-[![Download FolderManage.exe](https://img.shields.io/badge/Download-FolderManage.exe-2ea44f?style=flat-square&logo=windows&logoColor=white)](https://github.com/royyyyy5/FolderManage/releases/download/v1.0.0/FolderManage.exe)
+[![Download FolderManage.exe](https://img.shields.io/badge/Download-FolderManage.exe-2ea44f?style=flat-square&logo=windows&logoColor=white)](https://github.com/royyyyy5/FolderManage/releases/download/v1.0.0.1/FolderManage.exe)
 
 A tiny Windows tool for people who always have too many File Explorer windows open.
 
@@ -10,15 +10,7 @@ It's written in C++ with the Win32 API: no third-party libraries, no runtime to 
 
 ## Features
 
-- Lists all open File Explorer windows with their names and paths, refreshes every 1.2 seconds.
-- Search box filters the list by name or path.
-- Each row has Copy path / Open / Close actions.
-- "Minimize all" button minimizes every listed Explorer window.
-- Handles virtual locations too — This PC, Network, Recycle Bin and friends — not just drive paths.
-- Quick folder area shows up to 4 folders from Explorer's recent folder list as cards (falls back to Downloads / Documents / Pictures / Desktop when the list is empty).
-- Global hotkey (default `Ctrl+Alt+Shift+F`) brings the window to the front. The hotkey can be changed in settings.
-- Lives in the system tray. Left click opens the window, right click gives Open / Exit.
-- UI language follows the Windows display language: Simplified Chinese shows Chinese, everything else shows English.
+FolderManage keeps every open File Explorer window in one list — name and full path included — and updates it in real time as windows open, close or change folders. It also filters by name or path, offers Copy path / Open / Close on each row, "Minimize all", quick folder cards from Explorer's recent folders, virtual locations like This PC and Recycle Bin, a global hotkey (default `Ctrl+Alt+Shift+F`), a system tray icon, and a UI that follows the Windows display language.
 
 ## Requirements
 
@@ -26,7 +18,7 @@ It's written in C++ with the Win32 API: no third-party libraries, no runtime to 
 
 ## Usage
 
-1. [Download `FolderManage.exe`](https://github.com/royyyyy5/FolderManage/releases/download/v1.0.0/FolderManage.exe) and run it.
+1. [Download `FolderManage.exe`](https://github.com/royyyyy5/FolderManage/releases/download/v1.0.0.1/FolderManage.exe) and run it.
 2. Press `Ctrl+Alt+Shift+F` to bring the window to the front at any time.
 3. Use the search box, row actions or the quick folder cards as needed.
 4. On close, pick minimize to tray or exit.
@@ -81,7 +73,7 @@ The exe isn't code-signed, so Windows SmartScreen or antivirus software like 360
 
 # FolderManage（中文）
 
-[![下载 FolderManage.exe](https://img.shields.io/badge/Download-FolderManage.exe-2ea44f?style=flat-square&logo=windows&logoColor=white)](https://github.com/royyyyy5/FolderManage/releases/download/v1.0.0/FolderManage.exe)
+[![下载 FolderManage.exe](https://img.shields.io/badge/Download-FolderManage.exe-2ea44f?style=flat-square&logo=windows&logoColor=white)](https://github.com/royyyyy5/FolderManage/releases/download/v1.0.0.1/FolderManage.exe)
 
 一个给“文件夹永远开一堆”的人用的小工具。
 
@@ -91,15 +83,7 @@ The exe isn't code-signed, so Windows SmartScreen or antivirus software like 360
 
 ## 功能
 
-- 列出当前打开的所有文件资源管理器窗口，显示名称和路径，每 1.2 秒刷新一次。
-- 搜索框按名称或路径过滤列表。
-- 每行有复制路径、打开、关闭三个操作。
-- "全部最小化"按钮可以把列表里的资源管理器窗口一次最小化。
-- 支持"此电脑""网络""回收站"等虚拟位置，不只是普通磁盘路径。
-- 常用文件夹区域显示资源管理器"常用"列表里的前 4 个文件夹，列表为空时用下载、文档、图片、桌面代替。
-- 全局热键默认 `Ctrl+Alt+Shift+F`，按下就把窗口拉到最前面，可以在设置里改。
-- 常驻系统托盘，左键打开窗口，右键菜单有打开主界面和退出。
-- 界面语言跟随"Windows 显示语言"：中文（简体）显示中文，其他语言显示英文。
+FolderManage 把所有已打开的文件资源管理器窗口集中列在一个列表里，直接显示名称和路径，窗口打开、关闭或切换目录时实时更新。列表支持按名称或路径搜索，每行可复制路径、打开或关闭窗口，另有"全部最小化"、常用文件夹卡片、此电脑/回收站等虚拟位置、全局热键（默认 `Ctrl+Alt+Shift+F`）、系统托盘常驻，界面语言跟随 Windows 显示语言。
 
 ## 运行环境
 
@@ -107,7 +91,7 @@ The exe isn't code-signed, so Windows SmartScreen or antivirus software like 360
 
 ## 使用
 
-1. [下载 `FolderManage.exe`](https://github.com/royyyyy5/FolderManage/releases/download/v1.0.0/FolderManage.exe)，双击运行。
+1. [下载 `FolderManage.exe`](https://github.com/royyyyy5/FolderManage/releases/download/v1.0.0.1/FolderManage.exe)，双击运行。
 2. 随时按 `Ctrl+Alt+Shift+F` 把窗口叫到最前面。
 3. 搜索、行操作、常用文件夹卡片按界面点点就行。
 4. 关窗口时选最小化到托盘或退出。

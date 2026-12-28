@@ -102,6 +102,7 @@ static const COLORREF C_LINK_RED_PRESSED = RGB(170, 25, 18);
 
 #define WM_APP_SHOW      (WM_APP + 1)
 #define WM_APP_TRAY      (WM_APP + 2)
+#define WM_APP_WINEVENT  (WM_APP + 3)
 #define IDM_CHANGE_HOTKEY 2003
 #define IDM_TRAY_SHOW    2001
 #define IDM_TRAY_EXIT    2002
@@ -191,8 +192,14 @@ static Action g_pressedAction = Action::None;
 static std::wstring g_notice;
 static DWORD g_noticeTick = 0;
 static bool g_imeComposing = false;
-static HWND g_closingHwnd = nullptr;
-static int g_closePollTicks = 0;
+static std::vector<HWND> g_pendingWindows;
+static int g_pendingTries = 0;
+static HWINEVENTHOOK g_hookCreate = nullptr;
+static HWINEVENTHOOK g_hookDestroy = nullptr;
+static HWINEVENTHOOK g_hookName = nullptr;
+static HWINEVENTHOOK g_hookForeground = nullptr;
+static HWINEVENTHOOK g_hookDesktop = nullptr;
+static HWND g_foregroundHwnd = nullptr;
 static bool g_mainDestroying = false;
 
 // ============================================================
@@ -266,12 +273,34 @@ static int GetWindowDpi(HWND hwnd) {
     return p ? (int)p(hwnd) : 96;
 }
 
+static HBRUSH g_brushCache[32] = {};
+static COLORREF g_brushColors[32] = {};
+static int g_brushCount = 0;
+
 static HBRUSH GetBrush(COLORREF c) {
-    static struct { COLORREF c; HBRUSH b; } cache[32];
-    static int n = 0;
-    for (int i = 0; i < n; ++i) if (cache[i].c == c) return cache[i].b;
-    if (n < 32) { HBRUSH b = CreateSolidBrush(c); cache[n].c = c; cache[n].b = b; ++n; return b; }
+    for (int i = 0; i < g_brushCount; ++i) if (g_brushColors[i] == c) return g_brushCache[i];
+    if (g_brushCount < 32) {
+        HBRUSH b = CreateSolidBrush(c);
+        g_brushColors[g_brushCount] = c;
+        g_brushCache[g_brushCount] = b;
+        ++g_brushCount;
+        return b;
+    }
     return (HBRUSH)GetStockObject(WHITE_BRUSH);
+}
+
+static void FreeGdiCache() {
+    if (g_fontTitle) { DeleteObject(g_fontTitle); g_fontTitle = nullptr; }
+    if (g_fontName)  { DeleteObject(g_fontName);  g_fontName = nullptr; }
+    if (g_fontPath)  { DeleteObject(g_fontPath);  g_fontPath = nullptr; }
+    if (g_fontBtn)   { DeleteObject(g_fontBtn);   g_fontBtn = nullptr; }
+    if (g_fontSmall) { DeleteObject(g_fontSmall); g_fontSmall = nullptr; }
+    if (g_fontLink)  { DeleteObject(g_fontLink);  g_fontLink = nullptr; }
+    for (int i = 0; i < g_brushCount; ++i) {
+        if (g_brushCache[i]) DeleteObject(g_brushCache[i]);
+        g_brushCache[i] = nullptr;
+    }
+    g_brushCount = 0;
 }
 static void FillRectColor(HDC dc, const RECT& r, COLORREF c) {
     FillRect(dc, &r, GetBrush(c));
@@ -616,7 +645,27 @@ static std::wstring GetBrowserPath(IWebBrowser2* wb, std::wstring* outName) {
 
 static void ApplyFilter();
 
-static void RefreshWindows() {
+static bool IsExplorerWindowClass(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    wchar_t cls[64] = {};
+    if (!GetClassNameW(hwnd, cls, 64)) return false;
+    return wcscmp(cls, L"CabinetWClass") == 0 || wcscmp(cls, L"ExploreWClass") == 0;
+}
+
+static bool ItemFromBrowser(HWND hwnd, IWebBrowser2* wb, WindowItem& out) {
+    std::wstring name;
+    std::wstring path = GetBrowserPath(wb, &name);
+    if (path.empty()) return false;
+    // 虚拟文件夹名称也跟随界面语言，不直接使用资源管理器按系统语言返回的名称
+    std::wstring virt = VirtualFolderLabel(path);
+    std::wstring shownPath = virt.empty() ? path : virt;
+    std::wstring shownName = virt.empty()
+        ? (name.empty() ? FolderDisplayName(path) : name) : virt;
+    out = { hwnd, path, shownPath, shownName };
+    return true;
+}
+
+static WindowList EnumerateShellWindows() {
     WindowList items;
     IShellWindows* sw = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_OF(ShellWindows), nullptr, CLSCTX_ALL,
@@ -635,19 +684,9 @@ static void RefreshWindows() {
                             SHANDLE_PTR h = 0;
                             if (SUCCEEDED(wb->get_HWND(&h)) && h) {
                                 HWND hwnd = reinterpret_cast<HWND>(static_cast<INT_PTR>(h));
-                                wchar_t cls[64] = {};
-                                if (IsWindowVisible(hwnd) && GetClassNameW(hwnd, cls, 64) &&
-                                    (wcscmp(cls, L"CabinetWClass") == 0 || wcscmp(cls, L"ExploreWClass") == 0)) {
-                                    std::wstring name;
-                                    std::wstring path = GetBrowserPath(wb, &name);
-                                    if (!path.empty()) {
-                                        // 虚拟文件夹名称也跟随界面语言，不直接使用资源管理器按系统语言返回的名称
-                                        std::wstring virt = VirtualFolderLabel(path);
-                                        std::wstring shownPath = virt.empty() ? path : virt;
-                                        std::wstring shownName = virt.empty()
-                                            ? (name.empty() ? FolderDisplayName(path) : name) : virt;
-                                        items.push_back({ hwnd, path, shownPath, shownName });
-                                    }
+                                if (IsWindowVisible(hwnd) && IsExplorerWindowClass(hwnd)) {
+                                    WindowItem item;
+                                    if (ItemFromBrowser(hwnd, wb, item)) items.push_back(item);
                                 }
                             }
                             wb->Release();
@@ -661,7 +700,119 @@ static void RefreshWindows() {
         }
         sw->Release();
     }
+    return items;
+}
 
+static bool IsWindowInList(HWND hwnd) {
+    for (const auto& w : g_windows) if (w.hwnd == hwnd) return true;
+    return false;
+}
+
+static bool AddOrUpdateWindowItem(const WindowItem& item) {
+    for (auto& w : g_windows) {
+        if (w.hwnd == item.hwnd) {
+            if (w.path == item.path && w.pathText == item.pathText && w.name == item.name) return false;
+            w = item;
+            return true;
+        }
+    }
+    g_windows.push_back(item);
+    return true;
+}
+
+static void ApplyWindowsChange() {
+    ApplyFilter();
+    if (g_hwndMain) InvalidateRect(g_hwndMain, nullptr, FALSE);
+}
+
+static void ProcessPendingWindows() {
+    if (!g_hwndMain) return;
+    if (g_pendingWindows.empty()) {
+        KillTimer(g_hwndMain, 3);
+        g_pendingTries = 0;
+        return;
+    }
+    WindowList shell = EnumerateShellWindows();
+    bool changed = false;
+    for (size_t i = 0; i < g_pendingWindows.size();) {
+        HWND h = g_pendingWindows[i];
+        if (!IsWindow(h) || !IsExplorerWindowClass(h)) {
+            g_pendingWindows.erase(g_pendingWindows.begin() + i);
+            continue;
+        }
+        bool found = false;
+        if (IsWindowVisible(h)) {
+            for (const auto& item : shell) {
+                if (item.hwnd == h) {
+                    if (AddOrUpdateWindowItem(item)) changed = true;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (found) g_pendingWindows.erase(g_pendingWindows.begin() + i);
+        else ++i;
+    }
+    if (g_pendingWindows.empty() || ++g_pendingTries >= 20) {
+        g_pendingWindows.clear();
+        g_pendingTries = 0;
+        KillTimer(g_hwndMain, 3);
+    }
+    if (changed) ApplyWindowsChange();
+}
+
+static void RequestAddWindow(HWND hwnd) {
+    if (!hwnd || !g_hwndMain || IsWindowInList(hwnd)) return;
+    for (HWND h : g_pendingWindows) if (h == hwnd) return;
+    if (g_pendingWindows.empty()) g_pendingTries = 0;
+    g_pendingWindows.push_back(hwnd);
+    SetTimer(g_hwndMain, 3, 120, nullptr);
+}
+
+static void RemoveWindowByHwnd(HWND hwnd) {
+    for (size_t i = 0; i < g_pendingWindows.size();) {
+        if (g_pendingWindows[i] == hwnd) g_pendingWindows.erase(g_pendingWindows.begin() + i);
+        else ++i;
+    }
+    if (g_pendingWindows.empty()) {
+        g_pendingTries = 0;
+        if (g_hwndMain) KillTimer(g_hwndMain, 3);
+    }
+    auto it = std::remove_if(g_windows.begin(), g_windows.end(),
+                             [hwnd](const WindowItem& w) { return w.hwnd == hwnd; });
+    if (it != g_windows.end()) {
+        g_windows.erase(it, g_windows.end());
+        ApplyWindowsChange();
+    }
+}
+
+static void UpdateWindowFromShell(HWND hwnd) {
+    WindowList shell = EnumerateShellWindows();
+    bool found = false;
+    bool changed = false;
+    for (const auto& item : shell) {
+        if (item.hwnd == hwnd) {
+            if (AddOrUpdateWindowItem(item)) changed = true;
+            found = true;
+            break;
+        }
+    }
+    if (!found && IsExplorerWindowClass(hwnd) && IsWindowVisible(hwnd) && !IsWindowInList(hwnd))
+        RequestAddWindow(hwnd);
+    if (changed) ApplyWindowsChange();
+}
+
+static void OnForegroundChanged(HWND hwnd) {
+    if (!IsExplorerWindowClass(hwnd) || !IsWindowVisible(hwnd)) {
+        g_foregroundHwnd = nullptr;
+        return;
+    }
+    g_foregroundHwnd = hwnd;
+    UpdateWindowFromShell(hwnd);
+    if (LoadQuick() && g_hwndMain) InvalidateRect(g_hwndMain, nullptr, FALSE);
+}
+
+static void ReplaceWindowList(WindowList items) {
     bool same = items.size() == g_windows.size();
     if (same) {
         for (size_t i = 0; i < items.size(); ++i) {
@@ -674,11 +825,136 @@ static void RefreshWindows() {
     }
     if (!same) {
         g_windows.swap(items);
-        ApplyFilter();
-        InvalidateRect(g_hwndMain, nullptr, FALSE);
+        ApplyWindowsChange();
     }
+}
 
-    if (LoadQuick()) InvalidateRect(g_hwndMain, nullptr, FALSE);
+static void RefreshAllWindows() {
+    ReplaceWindowList(EnumerateShellWindows());
+}
+
+// 兜底清理：进程崩溃/被强杀时 EVENT_OBJECT_DESTROY 可能收不到，定期按 IsWindow + 窗口类校验
+static void PruneDeadWindows() {
+    bool changed = false;
+    auto it = std::remove_if(g_windows.begin(), g_windows.end(), [](const WindowItem& w) {
+        return !IsWindow(w.hwnd) || !IsExplorerWindowClass(w.hwnd);
+    });
+    if (it != g_windows.end()) {
+        g_windows.erase(it, g_windows.end());
+        changed = true;
+    }
+    for (size_t i = 0; i < g_pendingWindows.size();) {
+        if (!IsWindow(g_pendingWindows[i]) || !IsExplorerWindowClass(g_pendingWindows[i]))
+            g_pendingWindows.erase(g_pendingWindows.begin() + i);
+        else ++i;
+    }
+    if (g_pendingWindows.empty() && g_hwndMain) {
+        g_pendingTries = 0;
+        KillTimer(g_hwndMain, 3);
+    }
+    if (changed) ApplyWindowsChange();
+}
+
+static BOOL CALLBACK EnumExplorerWindowsProc(HWND hwnd, LPARAM lp) {
+    auto* list = reinterpret_cast<std::vector<HWND>*>(lp);
+    if (IsWindowVisible(hwnd) && IsExplorerWindowClass(hwnd)) list->push_back(hwnd);
+    return TRUE;
+}
+
+// 切换桌面/虚拟桌面后重新校准：保留仍有效的已记录窗口，补入 Shell 枚举与当前桌面上的窗口
+static void SyncWindowsSnapshot() {
+    PruneDeadWindows();
+    WindowList shell = EnumerateShellWindows();
+    bool changed = false;
+    for (const auto& item : shell)
+        if (AddOrUpdateWindowItem(item)) changed = true;
+    std::vector<HWND> hwnds;
+    EnumWindows(EnumExplorerWindowsProc, reinterpret_cast<LPARAM>(&hwnds));
+    for (HWND h : hwnds)
+        if (!IsWindowInList(h)) RequestAddWindow(h);
+    if (changed) ApplyWindowsChange();
+}
+
+static void InitialScanWindows() {
+    std::vector<HWND> hwnds;
+    EnumWindows(EnumExplorerWindowsProc, reinterpret_cast<LPARAM>(&hwnds));
+    WindowList shell = EnumerateShellWindows();
+    WindowList items;
+    for (HWND h : hwnds) {
+        bool found = false;
+        for (const auto& it : shell) {
+            if (it.hwnd == h) {
+                items.push_back(it);
+                found = true;
+                break;
+            }
+        }
+        if (!found && !IsWindowInList(h)) RequestAddWindow(h);
+    }
+    ReplaceWindowList(items);
+}
+
+static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD event, HWND hwnd, LONG idObject, LONG idChild, DWORD, DWORD) {
+    if (!g_hwndMain) return;
+    if (event == EVENT_SYSTEM_DESKTOPSWITCH) {
+        PostMessageW(g_hwndMain, WM_APP_WINEVENT, static_cast<WPARAM>(event), 0);
+        return;
+    }
+    if (!hwnd) return;
+    if (event == EVENT_SYSTEM_FOREGROUND) {
+        PostMessageW(g_hwndMain, WM_APP_WINEVENT, static_cast<WPARAM>(event), reinterpret_cast<LPARAM>(hwnd));
+        return;
+    }
+    if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF) return;
+    if ((event == EVENT_OBJECT_CREATE || event == EVENT_OBJECT_NAMECHANGE) && !IsExplorerWindowClass(hwnd))
+        return;
+    PostMessageW(g_hwndMain, WM_APP_WINEVENT, static_cast<WPARAM>(event), reinterpret_cast<LPARAM>(hwnd));
+}
+
+static void HandleShellEvent(UINT event, HWND hwnd) {
+    if (event == EVENT_SYSTEM_DESKTOPSWITCH) {
+        SyncWindowsSnapshot();
+        if (LoadQuick() && g_hwndMain) InvalidateRect(g_hwndMain, nullptr, FALSE);
+        return;
+    }
+    if (!hwnd) return;
+    switch (event) {
+    case EVENT_OBJECT_CREATE:
+        if (IsExplorerWindowClass(hwnd)) RequestAddWindow(hwnd);
+        break;
+    case EVENT_OBJECT_DESTROY:
+        RemoveWindowByHwnd(hwnd);
+        break;
+    case EVENT_OBJECT_NAMECHANGE:
+        if (IsExplorerWindowClass(hwnd) && IsWindowVisible(hwnd)) {
+            UpdateWindowFromShell(hwnd);
+            if (LoadQuick() && g_hwndMain) InvalidateRect(g_hwndMain, nullptr, FALSE);
+        }
+        break;
+    case EVENT_SYSTEM_FOREGROUND:
+        OnForegroundChanged(hwnd);
+        break;
+    default:
+        break;
+    }
+}
+
+static void InstallShellHooks() {
+    if (g_hookCreate) return;
+    const DWORD flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+    g_hookCreate = SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, nullptr, WinEventProc, 0, 0, flags);
+    g_hookDestroy = SetWinEventHook(EVENT_OBJECT_DESTROY, EVENT_OBJECT_DESTROY, nullptr, WinEventProc, 0, 0, flags);
+    g_hookName = SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, nullptr, WinEventProc, 0, 0, flags);
+    g_hookForeground = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, WinEventProc, 0, 0, flags);
+    g_hookDesktop = SetWinEventHook(EVENT_SYSTEM_DESKTOPSWITCH, EVENT_SYSTEM_DESKTOPSWITCH, nullptr, WinEventProc, 0, 0, flags);
+}
+
+static void UninstallShellHooks() {
+    if (g_hookCreate) { UnhookWinEvent(g_hookCreate); g_hookCreate = nullptr; }
+    if (g_hookDestroy) { UnhookWinEvent(g_hookDestroy); g_hookDestroy = nullptr; }
+    if (g_hookName) { UnhookWinEvent(g_hookName); g_hookName = nullptr; }
+    if (g_hookForeground) { UnhookWinEvent(g_hookForeground); g_hookForeground = nullptr; }
+    if (g_hookDesktop) { UnhookWinEvent(g_hookDesktop); g_hookDesktop = nullptr; }
 }
 
 static void ApplyFilter() {
@@ -1166,9 +1442,6 @@ static void DoAction(Action a, int idx) {
             g_selectedRow = idx;
             if (a == Action::RowClose) {
                 PostMessageW(target, WM_CLOSE, 0, 0);
-                g_closingHwnd = target;
-                g_closePollTicks = 0;
-                SetTimer(g_hwndMain, 2, 30, nullptr);
                 SetNotice(T(Str::CloseSent));
             } else if (IsWindow(target)) {
                 ShowWindow(target, SW_RESTORE);
@@ -1323,7 +1596,7 @@ static void SwitchLanguage(bool zh) {
     WritePrivateProfileStringW(L"UI", L"Language", zh ? L"zh" : L"en", IniPath().c_str());
     g_notice.clear();
     LoadQuick();
-    RefreshWindows();
+    RefreshAllWindows();
     InvalidateRect(g_hwndMain, nullptr, TRUE);
     if (g_hwndSearch) InvalidateRect(g_hwndSearch, nullptr, TRUE);
 }
@@ -1407,8 +1680,6 @@ static void TrayRemove() {
 }
 
 static void HideToTray() {
-    KillTimer(g_hwndMain, 1);
-    KillTimer(g_hwndMain, 2);
     ShowWindow(g_hwndMain, SW_HIDE);
 }
 
@@ -1424,8 +1695,7 @@ static void ShowMainWindow() {
     SetForegroundWindow(g_hwndMain);
     SetActiveWindow(g_hwndMain);
     SetFocus(g_hwndMain);
-    SetTimer(g_hwndMain, 1, 1200, nullptr);
-    RefreshWindows();
+    if (LoadQuick()) InvalidateRect(g_hwndMain, nullptr, FALSE);
 }
 
 static void LoadClosePref() {
@@ -1625,9 +1895,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         g_origEditProc = reinterpret_cast<WNDPROC>(
             SetWindowLongPtrW(g_hwndSearch, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(SearchEditProc)));
         g_hotkeyOk = RegisterHotKey(hwnd, 1, g_hotkeyMod, g_hotkeyKey) != 0;
-        SetTimer(hwnd, 1, 1200, nullptr);
         TrayAdd();
-        RefreshWindows();
+        InstallShellHooks();
+        InitialScanWindows();
+        SetTimer(hwnd, 4, 5000, nullptr);
         return 0;
 
     case WM_CTLCOLOREDIT:
@@ -1661,15 +1932,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         return 1;
 
     case WM_TIMER:
-        if (wParam == 1) RefreshWindows();
-        else if (wParam == 2) {
-            ++g_closePollTicks;
-            if (!g_closingHwnd || !IsWindow(g_closingHwnd) || g_closePollTicks >= 40) {
-                KillTimer(hwnd, 2);
-                g_closingHwnd = nullptr;
-                RefreshWindows();
-            }
-        }
+        if (wParam == 3) ProcessPendingWindows();
+        else if (wParam == 4) PruneDeadWindows();
         return 0;
 
     case WM_HOTKEY:
@@ -1695,6 +1959,10 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
             PostMessageW(hwnd, WM_NULL, 0, 0);
             DestroyMenu(menu);
         }
+        return 0;
+
+    case WM_APP_WINEVENT:
+        HandleShellEvent(static_cast<UINT>(wParam), reinterpret_cast<HWND>(lParam));
         return 0;
 
     case WM_APP_SHOW:
@@ -1820,13 +2088,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
 
     case WM_DESTROY:
         g_mainDestroying = true;
+        UninstallShellHooks();
+        KillTimer(hwnd, 3);
+        KillTimer(hwnd, 4);
+        g_pendingWindows.clear();
         if (g_hwndClose) { HWND cd = g_hwndClose; g_hwndClose = nullptr; DestroyWindow(cd); }
         if (g_hwndHotkey) { HWND hk = g_hwndHotkey; g_hwndHotkey = nullptr; DestroyWindow(hk); }
         FreeMemDc();
         TrayRemove();
         if (g_folderIcon) { DestroyIcon(g_folderIcon); g_folderIcon = nullptr; }
-        KillTimer(hwnd, 1);
-        KillTimer(hwnd, 2);
         UnregisterHotKey(hwnd, 1);
         PostQuitMessage(0);
         return 0;
@@ -1908,6 +2178,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
         DispatchMessageW(&msg);
     }
 
+    FreeGdiCache();
     CoUninitialize();
     if (mutex) CloseHandle(mutex);
     return (int)msg.wParam;
